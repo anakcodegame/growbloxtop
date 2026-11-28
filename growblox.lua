@@ -1,105 +1,120 @@
 --[[
-  Growblox Auto Farm — Mobile Final Build
-  - Universal Seed Scanner (Biar ga kosong melompong)
-  - Minimize UI (Jadi ikon kecil)
-  - X & Y System
+  Growblox Auto Farm — Deep-Scan Engine
+  Fitur: Auto Scan ItemDB & Network Game, X & Y Coordinate, Minimize UI
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
-
+local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
+local PlayerGui = LP:WaitForChild("PlayerGui", 15)
 
 -- ============================================================
--- REMOTE DISCOVERY
+-- 1. DEEP SCANNER (Niru logika Zekio buat cari ItemDB & Net)
 -- ============================================================
-local Remotes = {}
-local function scanRoot(root)
-    for _, v in ipairs(root:GetDescendants()) do
-        if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
-            Remotes[v.Name] = v
+local GameModules = { ItemDB = nil, Net = nil }
+local function isCatalog(v)
+    if type(v) ~= "table" then return false end
+    local count = 0
+    for id, entry in next, v do
+        if type(entry) == "table" and (entry.name or entry.hits or entry.grow) then
+            count = count + 1
+            if count >= 3 then return true end
         end
     end
-end
-scanRoot(ReplicatedStorage)
-if Workspace:FindFirstChild("Remotes") then scanRoot(Workspace.Remotes) end
-if Workspace:FindFirstChild("Remote") then scanRoot(Workspace.Remote) end
-
-local function findRemote(...)
-    local names = {...}
-    for _, n in ipairs(names) do
-        for key, r in pairs(Remotes) do
-            if key:lower() == n:lower() then return r end
-        end
-    end
-    for key, r in pairs(Remotes) do
-        for _, n in ipairs(names) do
-            if key:lower():find(n:lower(), 1, true) then return r end
-        end
-    end
-    return nil
+    return false
 end
 
-local PlantRemote   = findRemote("Plant", "PlantSeed", "PlaceSeed", "Place", "Farm")
-local HarvestRemote = findRemote("Harvest", "Collect", "HarvestCrop", "CollectCrop", "Pick")
+local function isNet(v)
+    if type(v) ~= "table" then return false end
+    return v.tile and type(v.tile.send) == "function" and v.act and type(v.act.send) == "function"
+end
 
--- ============================================================
--- UNIVERSAL INVENTORY SCANNER (Ngebaca dari Attribute Player)
--- ============================================================
-local function getSeedInventory()
-    local seeds = {}
+-- Cari dari Memory (getgc) kayak Zekio
+local function scanGameMemory()
+    if type(getgc) ~= "function" then return end
+    local ok, objects = pcall(getgc, true)
+    if not ok then return end
     
-    -- 1. Cek Attribute Player (Banyak game simulator nyimpen data di sini)
-    for attrName, attrVal in pairs(LP:GetAttributes()) do
-        if type(attrVal) == "table" then
-            for k, v in pairs(attrVal) do
-                if type(k) == "string" and (k:lower():find("seed") or k:lower():find("plant")) then
-                    seeds[k] = type(v) == "number" and v or 1
+    local bulkUp = getupvalues or (debug and debug.getupvalues)
+    local singleUp = getupvalue or (debug and debug.getupvalue)
+    
+    for _, obj in pairs(objects) do
+        if type(obj) == "table" then
+            if not GameModules.ItemDB and isCatalog(obj) then GameModules.ItemDB = obj end
+            if not GameModules.Net and isNet(obj) then GameModules.Net = obj end
+        elseif type(obj) == "function" then
+            -- Cek upvalues (variabel dalam fungsi)
+            if bulkUp then
+                local okUp, ups = pcall(bulkUp, obj)
+                if okUp and type(ups) == "table" then
+                    for _, val in pairs(ups) do
+                        if type(val) == "table" then
+                            if not GameModules.ItemDB and isCatalog(val) then GameModules.ItemDB = val end
+                            if not GameModules.Net and isNet(val) then GameModules.Net = val end
+                        end
+                    end
+                end
+            end
+        end
+        if GameModules.ItemDB and GameModules.Net then break end
+    end
+end
+
+scanGameMemory()
+
+-- Kalau getgc gagal (executor ngeblok), cari lewat ModuleScript biasa
+if not GameModules.ItemDB or not GameModules.Net then
+    for _, obj in ipairs(game:GetDescendants()) do
+        if obj:IsA("ModuleScript") then
+            if obj.Name:lower():find("itemdb") and not GameModules.ItemDB then
+                pcall(function() 
+                    local req = require(obj)
+                    if isCatalog(req) then GameModules.ItemDB = req end
+                end)
+            end
+            if obj.Name:lower():find("net") and not GameModules.Net then
+                pcall(function()
+                    local req = require(obj)
+                    if isNet(req) then GameModules.Net = req end
+                end)
+            end
+        end
+    end
+end
+
+-- ============================================================
+-- 2. INVENTORY READER (Baca dari ItemDB / Attribute Player)
+-- ============================================================
+local function getSeedList()
+    local seeds = {}
+    -- Coba baca dari data ItemDB game
+    if GameModules.ItemDB then
+        for id, data in pairs(GameModules.ItemDB) do
+            if type(data) == "table" and data.name then
+                -- Filter cuma yang tipenya seed/plant
+                if data.type == "Seed" or data.name:lower():find("seed") or data.category == "Plant" then
+                    seeds[data.name] = 1
                 end
             end
         end
     end
-
-    -- 2. Scan isi Backpack / Character (Tools)
-    local function scanTools(obj)
-        if not obj then return end
-        for _, v in ipairs(obj:GetChildren()) do
-            if v:IsA("Tool") and (v.Name:lower():find("seed") or v.Name:lower():find("plant")) then
-                seeds[v.Name] = (seeds[v.Name] or 0) + 1
-            end
+    
+    -- Cadangan: Baca dari attribute player
+    for k, v in pairs(LP:GetAttributes()) do
+        if type(k) == "string" and (k:lower():find("seed") or k:lower():find("plant")) then
+            seeds[k] = type(v) == "number" and v or 1
         end
     end
-    scanTools(LP:FindFirstChild("Backpack"))
-    scanTools(LP.Character)
-
-    -- 3. Scan ReplicatedStorage (Kadang game naruh data seed di sini buat UI)
-    local function scanRS(obj)
-        if not obj then return end
-        for _, v in ipairs(obj:GetChildren()) do
-            if v:IsA("StringValue") and v.Name:lower():find("seed") then
-                seeds[v.Name] = 1
-            elseif v:IsA("Folder") and (v.Name:lower():find("seed") or v.Name:lower():find("shop") or v.Name:lower():find("inventory")) then
-                scanRS(v)
-            end
-        end
-    end
-    scanRS(ReplicatedStorage)
-
-    -- Fallback: Kalau beneran kosong (gamenya pake UI Image), kasih list default ini biar lo bisa ngetes
+    
     if next(seeds) == nil then
-        seeds = {
-            ["Carrot"] = 1, ["Strawberry"] = 1, ["Blueberry"] = 1, 
-            ["Tomato"] = 1, ["Corn"] = 1, ["Pumpkin"] = 1,
-            ["Dragon Fruit"] = 1, ["Star Fruit"] = 1
-        }
+        seeds = { ["Carrot"] = 1, ["Strawberry"] = 1, ["Blueberry"] = 1 }
     end
-
     return seeds
 end
 
 -- ============================================================
--- COORDINATE STATE (X & Y System)
+-- 3. PLANT & HARVEST STATE
 -- ============================================================
 local PlantState = { 
     enabled = false, 
@@ -134,9 +149,7 @@ local function resetPoints()
     PlantState.activePoint = nil
 end
 
--- ============================================================
--- AUTO PLANT LOGIC
--- ============================================================
+-- Plant Logic
 local function doPlant()
     if not PlantState.enabled or not PlantState.seed then return end
     local char = LP.Character
@@ -150,26 +163,23 @@ local function doPlant()
     local targetPos = PlantState.activePoint
     local targetVec = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
 
-    -- Teleport & Plant
+    -- Teleport
     hrp.CFrame = CFrame.new(targetVec)
     task.wait(0.1)
 
-    if PlantRemote then
-        pcall(function() PlantRemote:FireServer(PlantState.seed, targetVec) end)
+    -- Tembak lewat Remote Game (Net)
+    if GameModules.Net and GameModules.Net.tile and GameModules.Net.tile.send then
+        pcall(function() 
+            GameModules.Net.tile.send("place", PlantState.seed, targetVec)
+        end)
     else
-        -- Fallback: Equip Tool kalau ga ada remote
-        local tool = char:FindFirstChild(PlantState.seed)
-        if tool then
-            char.Humanoid:EquipTool(tool)
-            task.wait(0.1)
-            -- Klik virtual buat nanem
-            local vim = game:GetService("VirtualInputManager")
-            vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
-            vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-        end
+        -- Fallback: Virtual Click
+        local vim = game:GetService("VirtualInputManager")
+        vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
+        vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
     end
 
-    -- Gerak ke titik selanjutnya (geser 4 studs)
+    -- Geser ke titik selanjutnya
     local diffX = PlantState.pointY.X - PlantState.pointX.X
     local diffZ = PlantState.pointY.Z - PlantState.pointX.Z
     local dir = Vector3.new(diffX, 0, diffZ).Unit
@@ -185,56 +195,37 @@ local function doPlant()
     end
 end
 
--- ============================================================
--- AUTO HARVEST LOGIC
--- ============================================================
+-- Harvest Logic (Sederhana)
 local HarvestState = { enabled = false, seed = nil, range = 25 }
 
-local function findCrops(seedName)
-    local found = {}
-    local seedLow = seedName:lower():gsub("seed", ""):gsub("%s+", "")
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+local function doHarvest()
+    if not HarvestState.enabled or not HarvestState.seed then return end
+    for _, obj in ipairs(workspace:GetDescendants()) do
         if obj:IsA("Model") or obj:IsA("BasePart") then
             local n = obj.Name:lower()
-            local match = n:find(seedLow, 1, true) or obj:GetAttribute("SeedName") == seedName
-            if match then
+            if n:find(HarvestState.seed:lower(), 1, true) then
                 local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart")
                 if part then
                     local char = LP.Character
                     local hrp = char and char:FindFirstChild("HumanoidRootPart")
                     if hrp and (part.Position - hrp.Position).Magnitude <= HarvestState.range then
-                        table.insert(found, part)
+                        hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+                        task.wait(0.1)
+                        if GameModules.Net and GameModules.Net.act and GameModules.Net.act.send then
+                            pcall(function() GameModules.Net.act.send("break", part) end)
+                        else
+                            local vim = game:GetService("VirtualInputManager")
+                            vim:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+                            vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+                        end
                     end
                 end
             end
         end
     end
-    return found
 end
 
-local function doHarvest()
-    if not HarvestState.enabled or not HarvestState.seed then return end
-    local crops = findCrops(HarvestState.seed)
-    for _, crop in ipairs(crops) do
-        if HarvestRemote then
-            pcall(function() HarvestRemote:FireServer(crop) end)
-        else
-            local char = LP.Character
-            if char and char:FindFirstChild("HumanoidRootPart") then
-                char.HumanoidRootPart.CFrame = CFrame.new(crop.Position + Vector3.new(0, 3, 0))
-                task.wait(0.1)
-                local vim = game:GetService("VirtualInputManager")
-                vim:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-                vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-            end
-        end
-        task.wait(0.15)
-    end
-end
-
--- ============================================================
--- LOOPS
--- ============================================================
+-- Loops
 task.spawn(function()
     while task.wait(PlantState.delay) do
         if PlantState.enabled then pcall(doPlant) end
@@ -248,22 +239,18 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- UI MINIMIZE SYSTEM
+-- 4. UI (Minimize & Rapih)
 -- ============================================================
 local function buildUI()
-    local parent = LP:FindFirstChildOfClass("PlayerGui")
-    if not parent then return end
-
-    local oldUI = parent:FindFirstChild("GrowbloxFarm")
+    local oldUI = PlayerGui:FindFirstChild("GrowbloxFarm")
     if oldUI then oldUI:Destroy() end
 
     local sg = Instance.new("ScreenGui")
     sg.Name = "GrowbloxFarm"
     sg.ResetOnSpawn = false
-    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    sg.Parent = parent
+    sg.Parent = PlayerGui
 
-    -- 1. IKON MINIMIZE (Awalnya hidden)
+    -- Ikon Minimize
     local iconBtn = Instance.new("TextButton")
     iconBtn.Size = UDim2.new(0, 50, 0, 50)
     iconBtn.Position = UDim2.new(0, 10, 0, 60)
@@ -271,13 +258,13 @@ local function buildUI()
     iconBtn.Text = "🌱"
     iconBtn.TextSize = 24
     iconBtn.Font = Enum.Font.GothamBold
-    iconBtn.Visible = false -- Disembunyiin dulu
+    iconBtn.Visible = false
     iconBtn.Active = true
     iconBtn.Draggable = true
     iconBtn.Parent = sg
-    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0) -- Bulat
+    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0)
 
-    -- 2. FRAME UTAMA
+    -- Frame Utama
     local main = Instance.new("Frame")
     main.Size = UDim2.new(0, 280, 0, 420)
     main.Position = UDim2.new(0, 10, 0, 60)
@@ -288,7 +275,7 @@ local function buildUI()
     main.Parent = sg
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
 
-    -- TOMBOL CLOSE / MINIMIZE
+    -- Tombol Minimize
     local closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 30)
     closeBtn.Position = UDim2.new(1, -35, 0, 2)
@@ -320,7 +307,7 @@ local function buildUI()
     title.Parent = main
     Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
 
-    -- Helper UI
+    -- Helper
     local function makeBtn(txt, y, height, color, textCol, parentFrame)
         local b = Instance.new("TextButton")
         b.Size = UDim2.new(1, -20, 0, height or 26)
@@ -348,7 +335,6 @@ local function buildUI()
         return b
     end
 
-    -- Popup Seed Picker
     local activePopup = nil
     local function seedPicker(y, state)
         local b = makeBtn("Seed: (pilih)", y, 28)
@@ -385,10 +371,8 @@ local function buildUI()
             sf.Parent = popup
             Instance.new("UIListLayout", sf).Padding = UDim.new(0, 4)
 
-            local inv = getSeedInventory()
-            local n = 0
+            local inv = getSeedList()
             for seed, cnt in pairs(inv) do
-                n += 1
                 local e = makeBtn(seed .. " (x" .. cnt .. ")", 0, 30, nil, nil, sf)
                 e.Size = UDim2.new(1, 0, 0, 30)
                 e.MouseButton1Click:Connect(function()
@@ -402,15 +386,12 @@ local function buildUI()
             local cl = makeBtn("Tutup", 0, 26, Color3.fromRGB(60, 30, 30), nil, popup)
             cl.Position = UDim2.new(0, 8, 1, -32)
             cl.Size = UDim2.new(1, -16, 0, 26)
-            cl.MouseButton1Click:Connect(function() 
-                popup:Destroy() 
-                activePopup = nil
-            end)
+            cl.MouseButton1Click:Connect(function() popup:Destroy(); activePopup = nil end)
         end)
         return b
     end
 
-    -- LABELS & ELEMENTS --
+    -- LABELS & ELEMENTS
     local lbl1 = Instance.new("TextLabel")
     lbl1.Size = UDim2.new(1, -20, 0, 22)
     lbl1.Position = UDim2.new(0, 10, 0, 44)
@@ -469,14 +450,15 @@ local function buildUI()
     makeToggle(210, HarvestState)
     seedPicker(242, HarvestState)
 
+    -- Status Deep Scan
     local status = Instance.new("TextLabel")
     status.Size = UDim2.new(1, -20, 0, 60)
     status.Position = UDim2.new(0, 10, 1, -70)
     status.BackgroundTransparency = 1
-    status.Text = "Remote: " .. (PlantRemote and PlantRemote.Name or "X") .. " | " .. (HarvestRemote and HarvestRemote.Name or "X")
+    status.Text = "ItemDB: " .. (GameModules.ItemDB and "OK" or "X") .. " | Net: " .. (GameModules.Net and "OK" or "X")
     status.TextColor3 = Color3.fromRGB(140, 140, 140)
     status.Font = Enum.Font.Gotham
-    status.TextSize = 9
+    status.TextSize = 10
     status.TextWrapped = true
     status.TextXAlignment = Enum.TextXAlignment.Left
     status.Parent = main
