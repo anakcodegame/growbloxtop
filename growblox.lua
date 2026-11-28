@@ -1,18 +1,21 @@
 --[[
-  Growblox Auto Farm — Deep-Scan Engine
-  Fitur: Auto Scan ItemDB & Network Game, X & Y Coordinate, Minimize UI
+  Growblox Auto Farm — Safe Deep Scan
+  - UI Dijamin Muncul (No External Library)
+  - Bypass Error getgc (Protected)
+  - X & Y System + Minimize
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
+local VirtualUser = game:GetService("VirtualUser")
 local LP = Players.LocalPlayer
 local PlayerGui = LP:WaitForChild("PlayerGui", 15)
 
 -- ============================================================
--- 1. DEEP SCANNER (Niru logika Zekio buat cari ItemDB & Net)
+-- 1. SAFE DEEP SCANNER
 -- ============================================================
 local GameModules = { ItemDB = nil, Net = nil }
+
 local function isCatalog(v)
     if type(v) ~= "table" then return false end
     local count = 0
@@ -30,69 +33,41 @@ local function isNet(v)
     return v.tile and type(v.tile.send) == "function" and v.act and type(v.act.send) == "function"
 end
 
--- Cari dari Memory (getgc) kayak Zekio
-local function scanGameMemory()
-    if type(getgc) ~= "function" then return end
-    local ok, objects = pcall(getgc, true)
-    if not ok then return end
-    
-    local bulkUp = getupvalues or (debug and debug.getupvalues)
-    local singleUp = getupvalue or (debug and debug.getupvalue)
-    
-    for _, obj in pairs(objects) do
-        if type(obj) == "table" then
-            if not GameModules.ItemDB and isCatalog(obj) then GameModules.ItemDB = obj end
-            if not GameModules.Net and isNet(obj) then GameModules.Net = obj end
-        elseif type(obj) == "function" then
-            -- Cek upvalues (variabel dalam fungsi)
-            if bulkUp then
-                local okUp, ups = pcall(bulkUp, obj)
-                if okUp and type(ups) == "table" then
-                    for _, val in pairs(ups) do
-                        if type(val) == "table" then
-                            if not GameModules.ItemDB and isCatalog(val) then GameModules.ItemDB = val end
-                            if not GameModules.Net and isNet(val) then GameModules.Net = val end
+-- Pcall super ketat biar ga crash
+pcall(function()
+    if type(getgc) == "function" then
+        local ok, objects = pcall(getgc, true)
+        if ok and type(objects) == "table" then
+            local bulkUp = getupvalues or (debug and debug.getupvalues)
+            for _, obj in pairs(objects) do
+                if type(obj) == "table" then
+                    if not GameModules.ItemDB and isCatalog(obj) then GameModules.ItemDB = obj end
+                    if not GameModules.Net and isNet(obj) then GameModules.Net = obj end
+                elseif type(obj) == "function" and bulkUp then
+                    local okUp, ups = pcall(bulkUp, obj)
+                    if okUp and type(ups) == "table" then
+                        for _, val in pairs(ups) do
+                            if type(val) == "table" then
+                                if not GameModules.ItemDB and isCatalog(val) then GameModules.ItemDB = val end
+                                if not GameModules.Net and isNet(val) then GameModules.Net = val end
+                            end
                         end
                     end
                 end
-            end
-        end
-        if GameModules.ItemDB and GameModules.Net then break end
-    end
-end
-
-scanGameMemory()
-
--- Kalau getgc gagal (executor ngeblok), cari lewat ModuleScript biasa
-if not GameModules.ItemDB or not GameModules.Net then
-    for _, obj in ipairs(game:GetDescendants()) do
-        if obj:IsA("ModuleScript") then
-            if obj.Name:lower():find("itemdb") and not GameModules.ItemDB then
-                pcall(function() 
-                    local req = require(obj)
-                    if isCatalog(req) then GameModules.ItemDB = req end
-                end)
-            end
-            if obj.Name:lower():find("net") and not GameModules.Net then
-                pcall(function()
-                    local req = require(obj)
-                    if isNet(req) then GameModules.Net = req end
-                end)
+                if GameModules.ItemDB and GameModules.Net then break end
             end
         end
     end
-end
+end)
 
 -- ============================================================
--- 2. INVENTORY READER (Baca dari ItemDB / Attribute Player)
+-- 2. INVENTORY READER (Dengan Fallback)
 -- ============================================================
 local function getSeedList()
     local seeds = {}
-    -- Coba baca dari data ItemDB game
     if GameModules.ItemDB then
         for id, data in pairs(GameModules.ItemDB) do
             if type(data) == "table" and data.name then
-                -- Filter cuma yang tipenya seed/plant
                 if data.type == "Seed" or data.name:lower():find("seed") or data.category == "Plant" then
                     seeds[data.name] = 1
                 end
@@ -100,30 +75,27 @@ local function getSeedList()
         end
     end
     
-    -- Cadangan: Baca dari attribute player
     for k, v in pairs(LP:GetAttributes()) do
         if type(k) == "string" and (k:lower():find("seed") or k:lower():find("plant")) then
             seeds[k] = type(v) == "number" and v or 1
         end
     end
     
+    -- Fallback list kalau ItemDB gagal ke-scan
     if next(seeds) == nil then
-        seeds = { ["Carrot"] = 1, ["Strawberry"] = 1, ["Blueberry"] = 1 }
+        seeds = { ["Carrot"] = 1, ["Strawberry"] = 1, ["Blueberry"] = 1, ["Tomato"] = 1, ["Corn"] = 1 }
     end
     return seeds
 end
 
 -- ============================================================
--- 3. PLANT & HARVEST STATE
+-- 3. PLANT & HARVEST LOGIC
 -- ============================================================
 local PlantState = { 
-    enabled = false, 
-    seed = nil, 
-    delay = 0.8,
-    pointX = nil,
-    pointY = nil,
-    activePoint = nil 
+    enabled = false, seed = nil, delay = 0.8,
+    pointX = nil, pointY = nil, activePoint = nil 
 }
+local HarvestState = { enabled = false, seed = nil, range = 25 }
 
 local function setPointX()
     local char = LP.Character
@@ -149,7 +121,6 @@ local function resetPoints()
     PlantState.activePoint = nil
 end
 
--- Plant Logic
 local function doPlant()
     if not PlantState.enabled or not PlantState.seed then return end
     local char = LP.Character
@@ -163,23 +134,17 @@ local function doPlant()
     local targetPos = PlantState.activePoint
     local targetVec = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
 
-    -- Teleport
     hrp.CFrame = CFrame.new(targetVec)
     task.wait(0.1)
 
-    -- Tembak lewat Remote Game (Net)
     if GameModules.Net and GameModules.Net.tile and GameModules.Net.tile.send then
-        pcall(function() 
-            GameModules.Net.tile.send("place", PlantState.seed, targetVec)
-        end)
+        pcall(function() GameModules.Net.tile.send("place", PlantState.seed, targetVec) end)
     else
-        -- Fallback: Virtual Click
         local vim = game:GetService("VirtualInputManager")
         vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
         vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
     end
 
-    -- Geser ke titik selanjutnya
     local diffX = PlantState.pointY.X - PlantState.pointX.X
     local diffZ = PlantState.pointY.Z - PlantState.pointX.Z
     local dir = Vector3.new(diffX, 0, diffZ).Unit
@@ -194,9 +159,6 @@ local function doPlant()
         PlantState.activePoint = nextPos
     end
 end
-
--- Harvest Logic (Sederhana)
-local HarvestState = { enabled = false, seed = nil, range = 25 }
 
 local function doHarvest()
     if not HarvestState.enabled or not HarvestState.seed then return end
@@ -225,7 +187,6 @@ local function doHarvest()
     end
 end
 
--- Loops
 task.spawn(function()
     while task.wait(PlantState.delay) do
         if PlantState.enabled then pcall(doPlant) end
@@ -239,7 +200,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- 4. UI (Minimize & Rapih)
+-- 4. UI (Minimize & Rapih, 100% No Crash)
 -- ============================================================
 local function buildUI()
     local oldUI = PlayerGui:FindFirstChild("GrowbloxFarm")
@@ -248,6 +209,7 @@ local function buildUI()
     local sg = Instance.new("ScreenGui")
     sg.Name = "GrowbloxFarm"
     sg.ResetOnSpawn = false
+    sg.DisplayOrder = 999
     sg.Parent = PlayerGui
 
     -- Ikon Minimize
@@ -307,7 +269,6 @@ local function buildUI()
     title.Parent = main
     Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
 
-    -- Helper
     local function makeBtn(txt, y, height, color, textCol, parentFrame)
         local b = Instance.new("TextButton")
         b.Size = UDim2.new(1, -20, 0, height or 26)
@@ -450,7 +411,6 @@ local function buildUI()
     makeToggle(210, HarvestState)
     seedPicker(242, HarvestState)
 
-    -- Status Deep Scan
     local status = Instance.new("TextLabel")
     status.Size = UDim2.new(1, -20, 0, 60)
     status.Position = UDim2.new(0, 10, 1, -70)
