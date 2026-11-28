@@ -1,8 +1,8 @@
 --[[
-  Growblox Auto Farm — Stable Mobile UI
-  - Pake sistem Drag Manual (Anti-Bug di HP)
-  - Minimize beneran berfungsi
-  - Scanner getgc persis Zekio
+  Growblox Auto Farm — Fix UI
+  - Tombol X (Close) & - (Minimize) yang bener
+  - Scanner Backpack + Fallback Growtopia (Ga bakal kosong)
+  - Toggle langsung di dalam menu Pilih Seed
 ]]
 
 local Players = game:GetService("Players")
@@ -80,10 +80,12 @@ pcall(function()
 end)
 
 -- ============================================================
--- 2. INVENTORY READER
+-- 2. INVENTORY READER (FIX KOSONG)
 -- ============================================================
 local function getSeedList()
     local seeds = {}
+    
+    -- A. Scan dari ItemDB (Kalau dapet)
     if GameModules.ItemDB then
         for id, data in pairs(GameModules.ItemDB) do
             if type(data) == "table" and data.name then
@@ -94,7 +96,26 @@ local function getSeedList()
             end
         end
     end
-    if next(seeds) == nil then seeds = { ["Seed"] = 1 } end
+    
+    -- B. Scan dari Backpack (Tool)
+    local bag = LP:FindFirstChild("Backpack")
+    if bag then
+        for _, tool in pairs(bag:GetChildren()) do
+            if tool:IsA("Tool") then
+                seeds[tool.Name] = 1
+            end
+        end
+    end
+
+    -- C. Fallback Growtopia (Biar ga pernah kosong)
+    if next(seeds) == nil then
+        seeds = {
+            ["Dirt Seed"] = 1, ["Grass Seed"] = 1, ["Rock Seed"] = 1, 
+            ["Wood Seed"] = 1, ["Lava Seed"] = 1, ["Carrot Seed"] = 1,
+            ["Strawberry Seed"] = 1, ["Blueberry Seed"] = 1
+        }
+    end
+
     return seeds
 end
 
@@ -197,7 +218,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- 4. UI (Manual Drag & Fix Minimize)
+-- 4. UI (Fix Minimize, Close, Toggle)
 -- ============================================================
 local function buildUI()
     local oldUI = PlayerGui:FindFirstChild("GrowbloxFarm")
@@ -216,6 +237,7 @@ local function buildUI()
     notifFrame.BackgroundColor3 = Color3.fromRGB(30, 150, 80)
     notifFrame.BackgroundTransparency = 1
     notifFrame.Visible = false
+    notifFrame.ZIndex = 10
     notifFrame.Parent = sg
     Instance.new("UICorner", notifFrame).CornerRadius = UDim.new(0, 6)
     
@@ -226,6 +248,7 @@ local function buildUI()
     notifText.Font = Enum.Font.GothamBold
     notifText.TextSize = 14
     notifText.TextTransparency = 1
+    notifText.ZIndex = 10
     notifText.Parent = notifFrame
 
     local function showNotif(text)
@@ -251,6 +274,7 @@ local function buildUI()
     main.BackgroundColor3 = Color3.fromRGB(25, 28, 33)
     main.BorderSizePixel = 0
     main.Active = true
+    main.ZIndex = 1
     main.Parent = sg
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(50, 60, 70); stroke.Thickness = 1.5; stroke.Parent = main
@@ -260,11 +284,12 @@ local function buildUI()
     header.Size = UDim2.new(1, 0, 0, 45)
     header.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
     header.BorderSizePixel = 0
+    header.ZIndex = 2
     header.Parent = main
     Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
 
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -80, 1, 0)
+    title.Size = UDim2.new(1, -100, 1, 0)
     title.Position = UDim2.new(0, 15, 0, 0)
     title.BackgroundTransparency = 1
     title.Text = "Growblox Auto Farm"
@@ -272,21 +297,37 @@ local function buildUI()
     title.Font = Enum.Font.GothamBold
     title.TextSize = 15
     title.TextXAlignment = Enum.TextXAlignment.Left
+    title.ZIndex = 3
     title.Parent = header
 
-    -- MINIMIZE BUTTON
+    -- TOMBOL CLOSE (X)
     local closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 30)
     closeBtn.Position = UDim2.new(1, -40, 0, 7)
     closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
-    closeBtn.Text = "-"
+    closeBtn.Text = "X"
     closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 20
+    closeBtn.TextSize = 16
+    closeBtn.ZIndex = 3
     closeBtn.Parent = header
     Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+    closeBtn.MouseButton1Click:Connect(function() sg:Destroy() end)
 
-    -- FLOATING ICON
+    -- TOMBOL MINIMIZE (-)
+    local minBtn = Instance.new("TextButton")
+    minBtn.Size = UDim2.new(0, 30, 0, 30)
+    minBtn.Position = UDim2.new(1, -75, 0, 7)
+    minBtn.BackgroundColor3 = Color3.fromRGB(220, 180, 50)
+    minBtn.Text = "-"
+    minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minBtn.Font = Enum.Font.GothamBold
+    minBtn.TextSize = 20
+    minBtn.ZIndex = 3
+    minBtn.Parent = header
+    Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+
+    -- FLOATING ICON (ZIndex Tinggi biar ga ketutupan)
     local iconBtn = Instance.new("TextButton")
     iconBtn.Size = UDim2.new(0, 50, 0, 50)
     iconBtn.Position = UDim2.new(0, 20, 0.5, -240)
@@ -296,14 +337,15 @@ local function buildUI()
     iconBtn.Font = Enum.Font.GothamBold
     iconBtn.Visible = false
     iconBtn.Active = true
+    iconBtn.ZIndex = 5
     iconBtn.Parent = sg
     Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0)
     local iconStroke = Instance.new("UIStroke"); iconStroke.Color = Color3.fromRGB(50, 60, 70); iconStroke.Thickness = 1.5; iconStroke.Parent = iconBtn
 
-    closeBtn.MouseButton1Click:Connect(function() main.Visible = false; iconBtn.Visible = true end)
+    minBtn.MouseButton1Click:Connect(function() main.Visible = false; iconBtn.Visible = true end)
     iconBtn.MouseButton1Click:Connect(function() main.Visible = true; iconBtn.Visible = false end)
 
-    -- SISTEM DRAG MANUAL (KHUSUS MOBILE)
+    -- SISTEM DRAG MANUAL
     local function makeDraggable(frame, dragArea)
         local dragging, dragInput, dragStart, startPos
         dragArea.InputBegan:Connect(function(input)
@@ -329,7 +371,6 @@ local function buildUI()
         end)
     end
 
-    -- Aplikasikan drag ke header & icon
     makeDraggable(main, header)
     makeDraggable(iconBtn, iconBtn)
 
@@ -379,6 +420,7 @@ local function buildUI()
         popup.Position = UDim2.new(0.5, -130, 0.5, -160)
         popup.BackgroundColor3 = Color3.fromRGB(25, 28, 33)
         popup.BorderSizePixel = 0
+        popup.ZIndex = 10
         popup.Parent = sg
         activePopup = popup
         Instance.new("UICorner", popup).CornerRadius = UDim.new(0, 8)
@@ -388,30 +430,57 @@ local function buildUI()
         local ph = Instance.new("TextLabel")
         ph.Size = UDim2.new(1, 0, 0, 45)
         ph.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
-        ph.Text = (isHarvest and "Pilih Seed (Harvest)" or "Pilih Seed (Plant)") .. "  [ Geser ]"
+        ph.Text = (isHarvest and "Pilih Seed (Harvest)" or "Pilih Seed (Plant)")
         ph.TextColor3 = Color3.fromRGB(150, 200, 255)
         ph.Font = Enum.Font.GothamBold
         ph.TextSize = 13
+        ph.ZIndex = 11
         ph.Parent = popup
         Instance.new("UICorner", ph).CornerRadius = UDim.new(0, 8)
         
-        -- Aplikasikan drag manual ke popup header
         makeDraggable(popup, ph)
 
+        -- TOMBOL TOGGLE DI DALAM POPUP
+        local popupToggle = makeBtn("OFF", 0, 0, 100, 30, popup)
+        popupToggle.Position = UDim2.new(0, 15, 0, 55)
+        popupToggle.ZIndex = 11
+        popupToggle.Font = Enum.Font.GothamBold
+        popupToggle.BackgroundColor3 = Color3.fromRGB(45, 52, 60)
+        
+        local state = isHarvest and HarvestState or PlantState
+        popupToggle.Text = state.enabled and "ON" or "OFF"
+        popupToggle.BackgroundColor3 = state.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
+        
+        popupToggle.MouseButton1Click:Connect(function()
+            state.enabled = not state.enabled
+            popupToggle.Text = state.enabled and "ON" or "OFF"
+            popupToggle.BackgroundColor3 = state.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
+            -- Sinkronisasi dengan toggle di main UI
+            if isHarvest then
+                toggleHarv.Text = state.enabled and "ON" or "OFF"
+                toggleHarv.BackgroundColor3 = state.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
+            else
+                togglePlant.Text = state.enabled and "ON" or "OFF"
+                togglePlant.BackgroundColor3 = state.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
+            end
+        end)
+
         local sf = Instance.new("ScrollingFrame")
-        sf.Size = UDim2.new(1, -20, 0, 210) -- Tinggi fix biar tombol tutup aman
-        sf.Position = UDim2.new(0, 10, 0, 50)
+        sf.Size = UDim2.new(1, -20, 0, 170) -- Disesuaikan biar ga nabrak
+        sf.Position = UDim2.new(0, 10, 0, 95)
         sf.BackgroundTransparency = 1
         sf.BorderSizePixel = 0
         sf.ScrollBarThickness = 4
         sf.CanvasSize = UDim2.new(0, 0, 0, 0)
         sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        sf.ZIndex = 11
         sf.Parent = popup
         Instance.new("UIListLayout", sf).Padding = UDim.new(0, 5)
 
         local inv = getSeedList()
         for seed, _ in pairs(inv) do
             local e = makeBtn(seed, 0, 0, 230, 32, sf)
+            e.ZIndex = 12
             e.MouseButton1Click:Connect(function()
                 if isHarvest then
                     HarvestState.seed = seed
@@ -431,6 +500,7 @@ local function buildUI()
         cl.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
         cl.TextColor3 = Color3.fromRGB(255, 255, 255)
         cl.Font = Enum.Font.GothamBold
+        cl.ZIndex = 12
         cl.MouseButton1Click:Connect(function() popup:Destroy(); activePopup = nil end)
     end
 
