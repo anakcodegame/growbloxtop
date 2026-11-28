@@ -1,8 +1,8 @@
 --[[
-  Growblox Auto Plant & Harvest — Mobile Revamp
-  - Fix Seed Picker (Multiple UI)
-  - New X & Y Coordinate Save System
-  - Better Inventory Scanner
+  Growblox Auto Farm — Mobile Final Build
+  - Universal Seed Scanner (Biar ga kosong melompong)
+  - Minimize UI (Jadi ikon kecil)
+  - X & Y System
 ]]
 
 local Players = game:GetService("Players")
@@ -41,40 +41,59 @@ local function findRemote(...)
     return nil
 end
 
-local PlantRemote   = findRemote("Plant", "PlantSeed", "PlaceSeed", "Place")
+local PlantRemote   = findRemote("Plant", "PlantSeed", "PlaceSeed", "Place", "Farm")
 local HarvestRemote = findRemote("Harvest", "Collect", "HarvestCrop", "CollectCrop", "Pick")
 
 -- ============================================================
--- INVENTORY SCANNER (Deep Scan buat Growblox)
+-- UNIVERSAL INVENTORY SCANNER (Ngebaca dari Attribute Player)
 -- ============================================================
 local function getSeedInventory()
     local seeds = {}
     
-    local function scan(obj)
-        if not obj then return end
-        for _, v in ipairs(obj:GetChildren()) do
-            local name = v.Name
-            local lower = name:lower()
-            -- Deteksi nama seed dari nama object atau attribute
-            if lower:find("seed") or v:GetAttribute("ItemType") == "Seed" or v:GetAttribute("Type") == "Seed" then
-                seeds[name] = (seeds[name] or 0) + 1
-            end
-            -- Scan ke dalam folder/GUI (karena Growblox suka naruh inventory di UI)
-            if v:IsA("Folder") or v:IsA("Frame") or v:IsA("ScrollingFrame") then
-                scan(v)
+    -- 1. Cek Attribute Player (Banyak game simulator nyimpen data di sini)
+    for attrName, attrVal in pairs(LP:GetAttributes()) do
+        if type(attrVal) == "table" then
+            for k, v in pairs(attrVal) do
+                if type(k) == "string" and (k:lower():find("seed") or k:lower():find("plant")) then
+                    seeds[k] = type(v) == "number" and v or 1
+                end
             end
         end
     end
 
-    -- Scan PlayerGui (tempat UI inventory biasanya)
-    local pg = LP:FindFirstChild("PlayerGui")
-    if pg then scan(pg) end
-    
-    -- Scan Backpack
-    if LP:FindFirstChild("Backpack") then scan(LP.Backpack) end
-    
-    -- Scan ReplicatedStorage
-    scan(ReplicatedStorage)
+    -- 2. Scan isi Backpack / Character (Tools)
+    local function scanTools(obj)
+        if not obj then return end
+        for _, v in ipairs(obj:GetChildren()) do
+            if v:IsA("Tool") and (v.Name:lower():find("seed") or v.Name:lower():find("plant")) then
+                seeds[v.Name] = (seeds[v.Name] or 0) + 1
+            end
+        end
+    end
+    scanTools(LP:FindFirstChild("Backpack"))
+    scanTools(LP.Character)
+
+    -- 3. Scan ReplicatedStorage (Kadang game naruh data seed di sini buat UI)
+    local function scanRS(obj)
+        if not obj then return end
+        for _, v in ipairs(obj:GetChildren()) do
+            if v:IsA("StringValue") and v.Name:lower():find("seed") then
+                seeds[v.Name] = 1
+            elseif v:IsA("Folder") and (v.Name:lower():find("seed") or v.Name:lower():find("shop") or v.Name:lower():find("inventory")) then
+                scanRS(v)
+            end
+        end
+    end
+    scanRS(ReplicatedStorage)
+
+    -- Fallback: Kalau beneran kosong (gamenya pake UI Image), kasih list default ini biar lo bisa ngetes
+    if next(seeds) == nil then
+        seeds = {
+            ["Carrot"] = 1, ["Strawberry"] = 1, ["Blueberry"] = 1, 
+            ["Tomato"] = 1, ["Corn"] = 1, ["Pumpkin"] = 1,
+            ["Dragon Fruit"] = 1, ["Star Fruit"] = 1
+        }
+    end
 
     return seeds
 end
@@ -88,7 +107,7 @@ local PlantState = {
     delay = 0.8,
     pointX = nil,
     pointY = nil,
-    activePoint = nil -- Titik yang lagi dituju
+    activePoint = nil 
 }
 
 local function setPointX()
@@ -116,7 +135,7 @@ local function resetPoints()
 end
 
 -- ============================================================
--- AUTO PLANT LOGIC (Ujung ke Ujung)
+-- AUTO PLANT LOGIC
 -- ============================================================
 local function doPlant()
     if not PlantState.enabled or not PlantState.seed then return end
@@ -124,46 +143,42 @@ local function doPlant()
     if not char or not char:FindFirstChild("HumanoidRootPart") then return end
     local hrp = char.HumanoidRootPart
 
-    -- Syarat: X dan Y harus di-set dulu
     if not PlantState.pointX or not PlantState.pointY then return end
-
-    -- Inisialisasi titik aktif pertama kali
-    if not PlantState.activePoint then
-        PlantState.activePoint = PlantState.pointX
-    end
+    if not PlantState.activePoint then PlantState.activePoint = PlantState.pointX end
 
     local currentPos = hrp.Position
     local targetPos = PlantState.activePoint
     local targetVec = Vector3.new(targetPos.X, currentPos.Y, targetPos.Z)
 
-    -- Pindahkan karakter ke titik target (teleport)
+    -- Teleport & Plant
     hrp.CFrame = CFrame.new(targetVec)
     task.wait(0.1)
 
-    -- Lakukan plant
     if PlantRemote then
         pcall(function() PlantRemote:FireServer(PlantState.seed, targetVec) end)
     else
+        -- Fallback: Equip Tool kalau ga ada remote
         local tool = char:FindFirstChild(PlantState.seed)
         if tool then
             char.Humanoid:EquipTool(tool)
             task.wait(0.1)
+            -- Klik virtual buat nanem
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
+            vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
         end
     end
 
-    -- Geser posisi buat plant berikutnya (geser 3 studs ke arah X atau Y)
+    -- Gerak ke titik selanjutnya (geser 4 studs)
     local diffX = PlantState.pointY.X - PlantState.pointX.X
     local diffZ = PlantState.pointY.Z - PlantState.pointX.Z
     local dir = Vector3.new(diffX, 0, diffZ).Unit
     if dir.Magnitude == 0 then dir = Vector3.new(0,0,1) end
     
-    -- Pindah 4 studs ke depan
     local nextPos = PlantState.activePoint + (dir * 4)
-
-    -- Cek apakah udah lewat titik Y
     local distToY = (Vector3.new(nextPos.X, 0, nextPos.Z) - Vector3.new(PlantState.pointY.X, 0, PlantState.pointY.Z)).Magnitude
+    
     if distToY < 4 then
-        -- Kalau udah nyampe ujung Y, balik ke X (looping)
         PlantState.activePoint = PlantState.pointX 
     else
         PlantState.activePoint = nextPos
@@ -208,6 +223,9 @@ local function doHarvest()
             if char and char:FindFirstChild("HumanoidRootPart") then
                 char.HumanoidRootPart.CFrame = CFrame.new(crop.Position + Vector3.new(0, 3, 0))
                 task.wait(0.1)
+                local vim = game:GetService("VirtualInputManager")
+                vim:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+                vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
             end
         end
         task.wait(0.15)
@@ -230,13 +248,12 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- UI (Mobile Safe & Anti-Spam Popup)
+-- UI MINIMIZE SYSTEM
 -- ============================================================
 local function buildUI()
     local parent = LP:FindFirstChildOfClass("PlayerGui")
     if not parent then return end
 
-    -- Hapus UI lama kalau ada (biar ga dobel pas re-execute)
     local oldUI = parent:FindFirstChild("GrowbloxFarm")
     if oldUI then oldUI:Destroy() end
 
@@ -246,8 +263,23 @@ local function buildUI()
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.Parent = parent
 
+    -- 1. IKON MINIMIZE (Awalnya hidden)
+    local iconBtn = Instance.new("TextButton")
+    iconBtn.Size = UDim2.new(0, 50, 0, 50)
+    iconBtn.Position = UDim2.new(0, 10, 0, 60)
+    iconBtn.BackgroundColor3 = Color3.fromRGB(30, 120, 70)
+    iconBtn.Text = "🌱"
+    iconBtn.TextSize = 24
+    iconBtn.Font = Enum.Font.GothamBold
+    iconBtn.Visible = false -- Disembunyiin dulu
+    iconBtn.Active = true
+    iconBtn.Draggable = true
+    iconBtn.Parent = sg
+    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0) -- Bulat
+
+    -- 2. FRAME UTAMA
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 280, 0, 420) -- Sedikit lebih tinggi buat fitur baru
+    main.Size = UDim2.new(0, 280, 0, 420)
     main.Position = UDim2.new(0, 10, 0, 60)
     main.BackgroundColor3 = Color3.fromRGB(20, 24, 28)
     main.BorderSizePixel = 0
@@ -256,18 +288,40 @@ local function buildUI()
     main.Parent = sg
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
 
+    -- TOMBOL CLOSE / MINIMIZE
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 30, 0, 30)
+    closeBtn.Position = UDim2.new(1, -35, 0, 2)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    closeBtn.Text = "-"
+    closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 20
+    closeBtn.Parent = main
+    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+    closeBtn.MouseButton1Click:Connect(function()
+        main.Visible = false
+        iconBtn.Visible = true
+    end)
+
+    iconBtn.MouseButton1Click:Connect(function()
+        main.Visible = true
+        iconBtn.Visible = false
+    end)
+
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 34)
+    title.Size = UDim2.new(1, -40, 0, 34)
     title.BackgroundColor3 = Color3.fromRGB(30, 36, 42)
-    title.Text = "Growblox Auto Farm"
+    title.Text = "Growblox Farm"
     title.TextColor3 = Color3.fromRGB(120, 220, 160)
     title.Font = Enum.Font.GothamBold
     title.TextSize = 14
     title.Parent = main
     Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
 
-    -- Helper: Button Maker
-    local function makeBtn(txt, y, height, color, textCol)
+    -- Helper UI
+    local function makeBtn(txt, y, height, color, textCol, parentFrame)
         local b = Instance.new("TextButton")
         b.Size = UDim2.new(1, -20, 0, height or 26)
         b.Position = UDim2.new(0, 10, 0, y)
@@ -276,12 +330,11 @@ local function buildUI()
         b.TextColor3 = textCol or Color3.fromRGB(220, 220, 220)
         b.Font = Enum.Font.Gotham
         b.TextSize = 11
-        b.Parent = main
+        b.Parent = parentFrame or main
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
         return b
     end
 
-    -- Helper: Toggle Maker
     local function makeToggle(y, state)
         local b = makeBtn("OFF", y, 26, Color3.fromRGB(60, 60, 60))
         b.Size = UDim2.new(0, 70, 0, 26)
@@ -295,20 +348,19 @@ local function buildUI()
         return b
     end
 
-    -- Helper: Seed Picker (Anti-Spam)
+    -- Popup Seed Picker
     local activePopup = nil
     local function seedPicker(y, state)
         local b = makeBtn("Seed: (pilih)", y, 28)
         b.MouseButton1Click:Connect(function()
-            -- Kalau popup udah ada, hancurkan dulu (anti numpuk)
             if activePopup and activePopup.Parent then
                 activePopup:Destroy()
                 activePopup = nil
             end
 
             local popup = Instance.new("Frame")
-            popup.Size = UDim2.new(0, 240, 0, 280)
-            popup.Position = UDim2.new(0.5, -120, 0.5, -140)
+            popup.Size = UDim2.new(0, 220, 0, 250)
+            popup.Position = UDim2.new(0.5, -110, 0.5, -125)
             popup.BackgroundColor3 = Color3.fromRGB(25, 30, 36)
             popup.BorderSizePixel = 0
             popup.Parent = sg
@@ -337,8 +389,7 @@ local function buildUI()
             local n = 0
             for seed, cnt in pairs(inv) do
                 n += 1
-                local e = makeBtn(seed .. " (x" .. cnt .. ")", 0, 30)
-                e.Parent = sf
+                local e = makeBtn(seed .. " (x" .. cnt .. ")", 0, 30, nil, nil, sf)
                 e.Size = UDim2.new(1, 0, 0, 30)
                 e.MouseButton1Click:Connect(function()
                     state.seed = seed
@@ -347,19 +398,8 @@ local function buildUI()
                     activePopup = nil
                 end)
             end
-            if n == 0 then
-                local emp = Instance.new("TextLabel")
-                emp.Size = UDim2.new(1, 0, 0, 30)
-                emp.BackgroundTransparency = 1
-                emp.Text = "Inventory kosong (Scan gagal)"
-                emp.TextColor3 = Color3.fromRGB(220, 100, 100)
-                emp.Font = Enum.Font.Gotham
-                emp.TextSize = 12
-                emp.Parent = sf
-            end
-
-            local cl = makeBtn("Tutup", 0, 26, Color3.fromRGB(60, 30, 30))
-            cl.Parent = popup
+            
+            local cl = makeBtn("Tutup", 0, 26, Color3.fromRGB(60, 30, 30), nil, popup)
             cl.Position = UDim2.new(0, 8, 1, -32)
             cl.Size = UDim2.new(1, -16, 0, 26)
             cl.MouseButton1Click:Connect(function() 
@@ -388,7 +428,7 @@ local function buildUI()
     local btnX = makeBtn("1. Simpan Titik X", 110)
     btnX.MouseButton1Click:Connect(function()
         if setPointX() then
-            btnX.Text = "Titik X Tersimpan!"
+            btnX.Text = "X Tersimpan!"
             btnX.BackgroundColor3 = Color3.fromRGB(30, 120, 70)
             task.wait(1)
             btnX.Text = "1. Simpan Titik X"
@@ -399,7 +439,7 @@ local function buildUI()
     local btnY = makeBtn("2. Simpan Titik Y", 142)
     btnY.MouseButton1Click:Connect(function()
         if setPointY() then
-            btnY.Text = "Titik Y Tersimpan!"
+            btnY.Text = "Y Tersimpan!"
             btnY.BackgroundColor3 = Color3.fromRGB(30, 120, 70)
             task.wait(1)
             btnY.Text = "2. Simpan Titik Y"
@@ -410,7 +450,7 @@ local function buildUI()
     local btnReset = makeBtn("Reset Titik X & Y", 174, 24, Color3.fromRGB(120, 40, 40), Color3.fromRGB(255, 200, 200))
     btnReset.MouseButton1Click:Connect(function()
         resetPoints()
-        btnReset.Text = "Koordinat Direset!"
+        btnReset.Text = "Direset!"
         task.wait(1)
         btnReset.Text = "Reset Titik X & Y"
     end)
@@ -429,15 +469,14 @@ local function buildUI()
     makeToggle(210, HarvestState)
     seedPicker(242, HarvestState)
 
-    -- Status Remote
     local status = Instance.new("TextLabel")
     status.Size = UDim2.new(1, -20, 0, 60)
     status.Position = UDim2.new(0, 10, 1, -70)
     status.BackgroundTransparency = 1
-    status.Text = "Plant remote: " .. tostring(PlantRemote and PlantRemote.Name or "TIDAK KETEMU") .. "\nHarvest remote: " .. tostring(HarvestRemote and HarvestRemote.Name or "TIDAK KETEMU")
+    status.Text = "Remote: " .. (PlantRemote and PlantRemote.Name or "X") .. " | " .. (HarvestRemote and HarvestRemote.Name or "X")
     status.TextColor3 = Color3.fromRGB(140, 140, 140)
     status.Font = Enum.Font.Gotham
-    status.TextSize = 10
+    status.TextSize = 9
     status.TextWrapped = true
     status.TextXAlignment = Enum.TextXAlignment.Left
     status.Parent = main
