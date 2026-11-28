@@ -1,18 +1,19 @@
 --[[
-  Growblox Auto Farm — Landscape UI & Real Inventory Scan
-  - UI Melebar (Landscape) biar ga lonjong
-  - Scanner UI Inventory (Growtopia Style)
-  - Tombol Tutup pasti muncul
+  Growblox Auto Farm — Stable Mobile UI
+  - Pake sistem Drag Manual (Anti-Bug di HP)
+  - Minimize beneran berfungsi
+  - Scanner getgc persis Zekio
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 local PlayerGui = LP:WaitForChild("PlayerGui", 15)
 
 -- ============================================================
--- 1. DEEP SCANNER
+-- 1. DEEP SCANNER (Tiru Zekio)
 -- ============================================================
 local GameModules = { ItemDB = nil, Net = nil }
 
@@ -79,46 +80,21 @@ pcall(function()
 end)
 
 -- ============================================================
--- 2. INVENTORY READER (KHUSUS GROWTOPIA STYLE)
+-- 2. INVENTORY READER
 -- ============================================================
 local function getSeedList()
     local seeds = {}
-    
-    -- A. Ambil dari ItemDB (Kalau ada dan formatnya beneran seed)
     if GameModules.ItemDB then
         for id, data in pairs(GameModules.ItemDB) do
             if type(data) == "table" and data.name then
                 local n = data.name:lower()
-                -- Growtopia biasanya pake kata "Seed" atau "Block"
                 if n:find("seed") or data.category == "Seed" or data.type == "Seed" then
                     seeds[data.name] = 1
                 end
             end
         end
     end
-    
-    -- B. Ambil dari Game GUI (Sistem Inventory Growtopia)
-    -- Biasanya di dalam PlayerGui ada folder atau frame yang nyimpen nama item
-    local pg = LP:FindFirstChild("PlayerGui")
-    if pg then
-        for _, obj in ipairs(pg:GetDescendants()) do
-            -- Kadang Growtopia nyimpen di Attribute atau TextLabel
-            local txt = obj:IsA("TextLabel") and obj.Text or obj:GetAttribute("ItemName")
-            if type(txt) == "string" and (txt:lower():find("seed") or txt:lower():find("block")) then
-                seeds[txt] = 1
-            end
-        end
-    end
-
-    -- C. Fallback spesifik Growtopia (Kalo semua gagal, pake ini biar ga kosong)
-    if next(seeds) == nil then
-        seeds = {
-            ["Dirt Seed"] = 1, ["Grass Seed"] = 1, ["Rock Seed"] = 1, 
-            ["Lava Seed"] = 1, ["Wood Seed"] = 1, ["Carrot Seed"] = 1,
-            ["Strawberry Seed"] = 1, ["Blueberry Seed"] = 1
-        }
-    end
-
+    if next(seeds) == nil then seeds = { ["Seed"] = 1 } end
     return seeds
 end
 
@@ -167,12 +143,9 @@ local function doPlant()
     hrp.CFrame = CFrame.new(targetVec)
     task.wait(0.1)
 
-    -- Tembak lewat Net (Growtopia pake sistem tile.send)
     if GameModules.Net and GameModules.Net.tile and GameModules.Net.tile.send then
-        -- Argumen Growtopia: "place", nama_seed, posisi
         pcall(function() GameModules.Net.tile.send("place", PlantState.seed, targetVec) end)
     else
-        -- Fallback: Klik Virtual
         local vim = game:GetService("VirtualInputManager")
         vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
         vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
@@ -224,7 +197,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- 4. LANDSCAPE UI (Rasio Lebar)
+-- 4. UI (Manual Drag & Fix Minimize)
 -- ============================================================
 local function buildUI()
     local oldUI = PlayerGui:FindFirstChild("GrowbloxFarm")
@@ -271,14 +244,13 @@ local function buildUI()
         end)
     end
 
-    -- MAIN WINDOW (LANDSCAPE: Lebar 450, Tinggi 280)
+    -- MAIN WINDOW (Landscape)
     local main = Instance.new("Frame")
     main.Size = UDim2.new(0, 450, 0, 280)
     main.Position = UDim2.new(0.5, -225, 0.5, -140)
     main.BackgroundColor3 = Color3.fromRGB(25, 28, 33)
     main.BorderSizePixel = 0
     main.Active = true
-    main.Draggable = true
     main.Parent = sg
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(50, 60, 70); stroke.Thickness = 1.5; stroke.Parent = main
@@ -292,7 +264,7 @@ local function buildUI()
     Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
 
     local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -60, 1, 0)
+    title.Size = UDim2.new(1, -80, 1, 0)
     title.Position = UDim2.new(0, 15, 0, 0)
     title.BackgroundTransparency = 1
     title.Text = "Growblox Auto Farm"
@@ -302,19 +274,66 @@ local function buildUI()
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Parent = header
 
+    -- MINIMIZE BUTTON
     local closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 30)
     closeBtn.Position = UDim2.new(1, -40, 0, 7)
     closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
-    closeBtn.Text = "X"
+    closeBtn.Text = "-"
     closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 16
+    closeBtn.TextSize = 20
     closeBtn.Parent = header
     Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
-    closeBtn.MouseButton1Click:Connect(function() sg:Destroy() end)
 
-    -- HELPER BUTTON (Ukuran lebih kecil karena landscape)
+    -- FLOATING ICON
+    local iconBtn = Instance.new("TextButton")
+    iconBtn.Size = UDim2.new(0, 50, 0, 50)
+    iconBtn.Position = UDim2.new(0, 20, 0.5, -240)
+    iconBtn.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
+    iconBtn.Text = "🌱"
+    iconBtn.TextSize = 24
+    iconBtn.Font = Enum.Font.GothamBold
+    iconBtn.Visible = false
+    iconBtn.Active = true
+    iconBtn.Parent = sg
+    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0)
+    local iconStroke = Instance.new("UIStroke"); iconStroke.Color = Color3.fromRGB(50, 60, 70); iconStroke.Thickness = 1.5; iconStroke.Parent = iconBtn
+
+    closeBtn.MouseButton1Click:Connect(function() main.Visible = false; iconBtn.Visible = true end)
+    iconBtn.MouseButton1Click:Connect(function() main.Visible = true; iconBtn.Visible = false end)
+
+    -- SISTEM DRAG MANUAL (KHUSUS MOBILE)
+    local function makeDraggable(frame, dragArea)
+        local dragging, dragInput, dragStart, startPos
+        dragArea.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = frame.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        dragArea.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput = input
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if input == dragInput and dragging then
+                local delta = input.Position - dragStart
+                frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end)
+    end
+
+    -- Aplikasikan drag ke header & icon
+    makeDraggable(main, header)
+    makeDraggable(iconBtn, iconBtn)
+
+    -- HELPER BUTTON
     local function makeBtn(txt, x, y, w, h, pFrame)
         local b = Instance.new("TextButton")
         b.Size = UDim2.new(0, w or 200, 0, h or 30)
@@ -365,18 +384,22 @@ local function buildUI()
         Instance.new("UICorner", popup).CornerRadius = UDim.new(0, 8)
         local pStroke = Instance.new("UIStroke"); pStroke.Color = Color3.fromRGB(50, 60, 70); pStroke.Thickness = 1.5; pStroke.Parent = popup
 
+        -- HEADER POPUP (Bisa digeser)
         local ph = Instance.new("TextLabel")
         ph.Size = UDim2.new(1, 0, 0, 45)
         ph.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
-        ph.Text = isHarvest and "Pilih Seed (Harvest)" or "Pilih Seed (Plant)"
+        ph.Text = (isHarvest and "Pilih Seed (Harvest)" or "Pilih Seed (Plant)") .. "  [ Geser ]"
         ph.TextColor3 = Color3.fromRGB(150, 200, 255)
         ph.Font = Enum.Font.GothamBold
-        ph.TextSize = 14
+        ph.TextSize = 13
         ph.Parent = popup
         Instance.new("UICorner", ph).CornerRadius = UDim.new(0, 8)
+        
+        -- Aplikasikan drag manual ke popup header
+        makeDraggable(popup, ph)
 
         local sf = Instance.new("ScrollingFrame")
-        sf.Size = UDim2.new(1, -20, 0, 230) -- Tinggi fix biar tombol tutup aman
+        sf.Size = UDim2.new(1, -20, 0, 210) -- Tinggi fix biar tombol tutup aman
         sf.Position = UDim2.new(0, 10, 0, 50)
         sf.BackgroundTransparency = 1
         sf.BorderSizePixel = 0
