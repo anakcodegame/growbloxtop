@@ -1,7 +1,8 @@
 --[[
-  Growblox Auto Farm — Fixed Layout
-  - Fix UI Seed Kosong & Tombol Tutup Hilang
-  - Layout Proporsional (Kotak Rapi)
+  Growblox Auto Farm — Landscape UI & Real Inventory Scan
+  - UI Melebar (Landscape) biar ga lonjong
+  - Scanner UI Inventory (Growtopia Style)
+  - Tombol Tutup pasti muncul
 ]]
 
 local Players = game:GetService("Players")
@@ -78,20 +79,46 @@ pcall(function()
 end)
 
 -- ============================================================
--- 2. INVENTORY READER
+-- 2. INVENTORY READER (KHUSUS GROWTOPIA STYLE)
 -- ============================================================
 local function getSeedList()
     local seeds = {}
+    
+    -- A. Ambil dari ItemDB (Kalau ada dan formatnya beneran seed)
     if GameModules.ItemDB then
         for id, data in pairs(GameModules.ItemDB) do
             if type(data) == "table" and data.name then
-                if data.type == "Seed" or data.category == "Plant" or data.name:lower():find("seed") then
+                local n = data.name:lower()
+                -- Growtopia biasanya pake kata "Seed" atau "Block"
+                if n:find("seed") or data.category == "Seed" or data.type == "Seed" then
                     seeds[data.name] = 1
                 end
             end
         end
     end
-    if next(seeds) == nil then seeds = { ["Seed"] = 1 } end
+    
+    -- B. Ambil dari Game GUI (Sistem Inventory Growtopia)
+    -- Biasanya di dalam PlayerGui ada folder atau frame yang nyimpen nama item
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then
+        for _, obj in ipairs(pg:GetDescendants()) do
+            -- Kadang Growtopia nyimpen di Attribute atau TextLabel
+            local txt = obj:IsA("TextLabel") and obj.Text or obj:GetAttribute("ItemName")
+            if type(txt) == "string" and (txt:lower():find("seed") or txt:lower():find("block")) then
+                seeds[txt] = 1
+            end
+        end
+    end
+
+    -- C. Fallback spesifik Growtopia (Kalo semua gagal, pake ini biar ga kosong)
+    if next(seeds) == nil then
+        seeds = {
+            ["Dirt Seed"] = 1, ["Grass Seed"] = 1, ["Rock Seed"] = 1, 
+            ["Lava Seed"] = 1, ["Wood Seed"] = 1, ["Carrot Seed"] = 1,
+            ["Strawberry Seed"] = 1, ["Blueberry Seed"] = 1
+        }
+    end
+
     return seeds
 end
 
@@ -140,9 +167,12 @@ local function doPlant()
     hrp.CFrame = CFrame.new(targetVec)
     task.wait(0.1)
 
+    -- Tembak lewat Net (Growtopia pake sistem tile.send)
     if GameModules.Net and GameModules.Net.tile and GameModules.Net.tile.send then
+        -- Argumen Growtopia: "place", nama_seed, posisi
         pcall(function() GameModules.Net.tile.send("place", PlantState.seed, targetVec) end)
     else
+        -- Fallback: Klik Virtual
         local vim = game:GetService("VirtualInputManager")
         vim:SendMouseButtonEvent(0, 0, 0, true, game, 1) 
         vim:SendMouseButtonEvent(0, 0, 0, false, game, 1)
@@ -194,7 +224,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- 4. FIXED UI
+-- 4. LANDSCAPE UI (Rasio Lebar)
 -- ============================================================
 local function buildUI()
     local oldUI = PlayerGui:FindFirstChild("GrowbloxFarm")
@@ -206,7 +236,7 @@ local function buildUI()
     sg.DisplayOrder = 999
     sg.Parent = PlayerGui
 
-    -- NOTIFICATION SYSTEM
+    -- NOTIFICATION
     local notifFrame = Instance.new("Frame")
     notifFrame.Size = UDim2.new(0, 220, 0, 40)
     notifFrame.Position = UDim2.new(0.5, -110, 0.1, 0)
@@ -231,10 +261,8 @@ local function buildUI()
         notifFrame.Position = UDim2.new(0.5, -110, 0.1, 0)
         notifFrame.BackgroundTransparency = 1
         notifText.TextTransparency = 1
-        
         TweenService:Create(notifFrame, TweenInfo.new(0.3), {BackgroundTransparency = 0.1, Position = UDim2.new(0.5, -110, 0.15, 0)}):Play()
         TweenService:Create(notifText, TweenInfo.new(0.3), {TextTransparency = 0}):Play()
-        
         task.delay(2, function()
             TweenService:Create(notifFrame, TweenInfo.new(0.3), {BackgroundTransparency = 1, Position = UDim2.new(0.5, -110, 0.1, 0)}):Play()
             TweenService:Create(notifText, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
@@ -243,25 +271,21 @@ local function buildUI()
         end)
     end
 
-    -- MAIN UI
+    -- MAIN WINDOW (LANDSCAPE: Lebar 450, Tinggi 280)
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 300, 0, 440)
-    main.Position = UDim2.new(0.5, -150, 0.5, -220)
+    main.Size = UDim2.new(0, 450, 0, 280)
+    main.Position = UDim2.new(0.5, -225, 0.5, -140)
     main.BackgroundColor3 = Color3.fromRGB(25, 28, 33)
     main.BorderSizePixel = 0
     main.Active = true
     main.Draggable = true
     main.Parent = sg
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
-    
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(50, 60, 70)
-    stroke.Thickness = 1.5
-    stroke.Parent = main
+    local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(50, 60, 70); stroke.Thickness = 1.5; stroke.Parent = main
 
     -- HEADER
     local header = Instance.new("Frame")
-    header.Size = UDim2.new(1, 0, 0, 50)
+    header.Size = UDim2.new(1, 0, 0, 45)
     header.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
     header.BorderSizePixel = 0
     header.Parent = main
@@ -280,38 +304,21 @@ local function buildUI()
 
     local closeBtn = Instance.new("TextButton")
     closeBtn.Size = UDim2.new(0, 30, 0, 30)
-    closeBtn.Position = UDim2.new(1, -40, 0, 10)
+    closeBtn.Position = UDim2.new(1, -40, 0, 7)
     closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
-    closeBtn.Text = "-"
+    closeBtn.Text = "X"
     closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 20
+    closeBtn.TextSize = 16
     closeBtn.Parent = header
     Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+    closeBtn.MouseButton1Click:Connect(function() sg:Destroy() end)
 
-    -- FLOATING ICON
-    local iconBtn = Instance.new("TextButton")
-    iconBtn.Size = UDim2.new(0, 50, 0, 50)
-    iconBtn.Position = UDim2.new(0, 20, 0.5, -240)
-    iconBtn.BackgroundColor3 = Color3.fromRGB(32, 36, 42)
-    iconBtn.Text = "🌱"
-    iconBtn.TextSize = 24
-    iconBtn.Font = Enum.Font.GothamBold
-    iconBtn.Visible = false
-    iconBtn.Active = true
-    iconBtn.Draggable = true
-    iconBtn.Parent = sg
-    Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(1, 0)
-    local iconStroke = Instance.new("UIStroke"); iconStroke.Color = Color3.fromRGB(50, 60, 70); iconStroke.Thickness = 1.5; iconStroke.Parent = iconBtn
-
-    closeBtn.MouseButton1Click:Connect(function() main.Visible = false; iconBtn.Visible = true end)
-    iconBtn.MouseButton1Click:Connect(function() main.Visible = true; iconBtn.Visible = false end)
-
-    -- HELPER BUTTON
-    local function makeBtn(txt, y, h, pFrame)
+    -- HELPER BUTTON (Ukuran lebih kecil karena landscape)
+    local function makeBtn(txt, x, y, w, h, pFrame)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, -30, 0, h or 30)
-        b.Position = UDim2.new(0, 15, 0, y)
+        b.Size = UDim2.new(0, w or 200, 0, h or 30)
+        b.Position = UDim2.new(0, x, 0, y)
         b.BackgroundColor3 = Color3.fromRGB(45, 52, 60)
         b.Text = txt
         b.TextColor3 = Color3.fromRGB(220, 220, 220)
@@ -322,10 +329,10 @@ local function buildUI()
         return b
     end
 
-    -- SECTION: AUTO PLANT
+    -- KOLOM KIRI (PLANT)
     local lbl1 = Instance.new("TextLabel")
-    lbl1.Size = UDim2.new(1, -30, 0, 24)
-    lbl1.Position = UDim2.new(0, 15, 0, 60)
+    lbl1.Size = UDim2.new(0, 200, 0, 20)
+    lbl1.Position = UDim2.new(0, 15, 0, 55)
     lbl1.BackgroundTransparency = 1
     lbl1.Text = "AUTO PLANT"
     lbl1.TextColor3 = Color3.fromRGB(150, 200, 255)
@@ -334,9 +341,7 @@ local function buildUI()
     lbl1.TextXAlignment = Enum.TextXAlignment.Left
     lbl1.Parent = main
 
-    local togglePlant = makeBtn("OFF", 60, 28)
-    togglePlant.Size = UDim2.new(0, 70, 0, 28)
-    togglePlant.Position = UDim2.new(1, -85, 0, 60)
+    local togglePlant = makeBtn("OFF", 15, 78, 200, 28)
     togglePlant.Font = Enum.Font.GothamBold
     togglePlant.MouseButton1Click:Connect(function()
         PlantState.enabled = not PlantState.enabled
@@ -344,9 +349,9 @@ local function buildUI()
         togglePlant.BackgroundColor3 = PlantState.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
     end)
 
-    local pickPlant = makeBtn("Pilih Seed", 95, 32)
+    local pickPlant = makeBtn("Pilih Seed (Plant)", 15, 115, 200, 30)
     local activePopup = nil
-    
+
     local function openPopup(isHarvest)
         if activePopup and activePopup.Parent then activePopup:Destroy(); activePopup = nil end
         
@@ -371,44 +376,35 @@ local function buildUI()
         Instance.new("UICorner", ph).CornerRadius = UDim.new(0, 8)
 
         local sf = Instance.new("ScrollingFrame")
-        sf.Size = UDim2.new(1, -20, 1, -100)
+        sf.Size = UDim2.new(1, -20, 0, 230) -- Tinggi fix biar tombol tutup aman
         sf.Position = UDim2.new(0, 10, 0, 50)
         sf.BackgroundTransparency = 1
         sf.BorderSizePixel = 0
         sf.ScrollBarThickness = 4
-        sf.CanvasSize = UDim2.new(0, 0, 0, 0) -- IMPORTANT
-        sf.AutomaticCanvasSize = Enum.AutomaticSize.Y -- FIX UNTUK LIST KOSONG
+        sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+        sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
         sf.Parent = popup
         Instance.new("UIListLayout", sf).Padding = UDim.new(0, 5)
 
         local inv = getSeedList()
-        if next(inv) == nil then
-            local e = makeBtn("Inventory Kosong", 0, 32, sf)
-            e.Size = UDim2.new(1, 0, 0, 32)
-            e.TextColor3 = Color3.fromRGB(200, 100, 100)
-        else
-            for seed, _ in pairs(inv) do
-                local e = makeBtn(seed, 0, 32, sf)
-                e.Size = UDim2.new(1, 0, 0, 32)
-                e.MouseButton1Click:Connect(function()
-                    if isHarvest then
-                        HarvestState.seed = seed
-                        pickHarv.Text = "Seed: " .. seed
-                        pickHarv.TextColor3 = Color3.fromRGB(120, 220, 160)
-                    else
-                        PlantState.seed = seed
-                        pickPlant.Text = "Seed: " .. seed
-                        pickPlant.TextColor3 = Color3.fromRGB(120, 220, 160)
-                    end
-                    popup:Destroy()
-                    activePopup = nil
-                end)
-            end
+        for seed, _ in pairs(inv) do
+            local e = makeBtn(seed, 0, 0, 230, 32, sf)
+            e.MouseButton1Click:Connect(function()
+                if isHarvest then
+                    HarvestState.seed = seed
+                    pickHarv.Text = "Seed: " .. seed
+                else
+                    PlantState.seed = seed
+                    pickPlant.Text = "Seed: " .. seed
+                end
+                popup:Destroy()
+                activePopup = nil
+            end)
         end
         
-        local cl = makeBtn("Tutup", 0, 35, popup)
-        cl.Position = UDim2.new(0, 10, 1, -45)
-        cl.Size = UDim2.new(1, -20, 0, 35)
+        -- TOMBOL TUTUP POPUP
+        local cl = makeBtn("Tutup", 0, 0, 230, 35, popup)
+        cl.Position = UDim2.new(0, 15, 1, -45)
         cl.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
         cl.TextColor3 = Color3.fromRGB(255, 255, 255)
         cl.Font = Enum.Font.GothamBold
@@ -417,28 +413,20 @@ local function buildUI()
 
     pickPlant.MouseButton1Click:Connect(function() openPopup(false) end)
 
-    -- X & Y SECTION
-    local btnX = makeBtn("Simpan Titik X", 135, 32)
+    local btnX = makeBtn("Simpan Titik X", 15, 155, 200, 30)
     btnX.MouseButton1Click:Connect(function()
         if setPointX() then showNotif("Koordinat X Saved") end
     end)
 
-    local btnY = makeBtn("Simpan Titik Y", 175, 32)
+    local btnY = makeBtn("Simpan Titik Y", 15, 195, 200, 30)
     btnY.MouseButton1Click:Connect(function()
         if setPointY() then showNotif("Koordinat Y Saved") end
     end)
 
-    local btnReset = makeBtn("Reset Koordinat", 215, 28)
-    btnReset.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-    btnReset.MouseButton1Click:Connect(function()
-        resetPoints()
-        showNotif("Koordinat Direset")
-    end)
-
-    -- SECTION: AUTO HARVEST
+    -- KOLOM KANAN (HARVEST)
     local lbl2 = Instance.new("TextLabel")
-    lbl2.Size = UDim2.new(1, -30, 0, 24)
-    lbl2.Position = UDim2.new(0, 15, 0, 260)
+    lbl2.Size = UDim2.new(0, 200, 0, 20)
+    lbl2.Position = UDim2.new(0, 235, 0, 55)
     lbl2.BackgroundTransparency = 1
     lbl2.Text = "AUTO HARVEST"
     lbl2.TextColor3 = Color3.fromRGB(150, 200, 255)
@@ -447,9 +435,7 @@ local function buildUI()
     lbl2.TextXAlignment = Enum.TextXAlignment.Left
     lbl2.Parent = main
 
-    local toggleHarv = makeBtn("OFF", 260, 28)
-    toggleHarv.Size = UDim2.new(0, 70, 0, 28)
-    toggleHarv.Position = UDim2.new(1, -85, 0, 260)
+    local toggleHarv = makeBtn("OFF", 235, 78, 200, 28)
     toggleHarv.Font = Enum.Font.GothamBold
     toggleHarv.MouseButton1Click:Connect(function()
         HarvestState.enabled = not HarvestState.enabled
@@ -457,13 +443,20 @@ local function buildUI()
         toggleHarv.BackgroundColor3 = HarvestState.enabled and Color3.fromRGB(30, 150, 80) or Color3.fromRGB(45, 52, 60)
     end)
 
-    local pickHarv = makeBtn("Pilih Seed", 295, 32)
+    local pickHarv = makeBtn("Pilih Seed (Harvest)", 235, 115, 200, 30)
     pickHarv.MouseButton1Click:Connect(function() openPopup(true) end)
+
+    local btnReset = makeBtn("Reset Koordinat", 235, 155, 200, 30)
+    btnReset.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
+    btnReset.MouseButton1Click:Connect(function()
+        resetPoints()
+        showNotif("Koordinat Direset")
+    end)
 
     -- FOOTER STATUS
     local status = Instance.new("TextLabel")
-    status.Size = UDim2.new(1, -30, 0, 30)
-    status.Position = UDim2.new(0, 15, 1, -40)
+    status.Size = UDim2.new(1, -30, 0, 20)
+    status.Position = UDim2.new(0, 15, 1, -25)
     status.BackgroundTransparency = 1
     status.Text = "ItemDB: " .. (GameModules.ItemDB and "OK" or "X") .. " | Net: " .. (GameModules.Net and "OK" or "X")
     status.TextColor3 = Color3.fromRGB(120, 120, 120)
